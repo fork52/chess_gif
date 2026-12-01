@@ -1,11 +1,45 @@
 from chess_gif.create_frame import ChessImage
 from chess import pgn as pgn_reader
 from chess import flip_vertical, Board
-import pygifsicle
-import imageio
+from PIL import Image
 import os, io
 import errno
 from .constants import ICE_THEME
+
+
+def _write_delta_gif(frames, gif_file_path, duration_seconds):
+    """Write one shared-palette GIF and store only the pixels that changed.
+
+    ``duration_seconds`` is the time each move stays on screen. Pillow stores
+    that value in milliseconds, and the GIF delay field is capped at 655.35s.
+    """
+    if not frames:
+        raise ValueError("Cannot write a GIF with no frames.")
+
+    # One palette, no dither: unchanged squares keep the same color index.
+    palette_image = frames[0].quantize(
+        colors=255, method=Image.Quantize.MEDIANCUT, dither=Image.Dither.NONE
+    )
+    indexed = [
+        frame.quantize(palette=palette_image, dither=Image.Dither.NONE)
+        for frame in frames
+    ]
+    duration_ms = int(round(float(duration_seconds) * 1000))
+    duration_ms = min(655_350, max(0, duration_ms))
+
+    # Pillow compares these indexes, crops to that rectangle, and writes
+    # unchanged pixels inside it as transparent.
+    indexed[0].save(
+        gif_file_path,
+        format="GIF",
+        save_all=True,
+        append_images=indexed[1:],
+        duration=duration_ms,
+        loop=0,
+        optimize=True,
+        disposal=1,
+        palette=palette_image.getpalette(),
+    )
 
 
 class GIFMaker:
@@ -143,16 +177,7 @@ class GIFMaker:
         )
 
         frames = list(map(lambda x: obj.create_board_image(x), board_states))
-
-        imageio.mimwrite(
-            gif_file_path,
-            frames,
-            duration=self.kwargs["delay"],
-            subrectangles=True,
-            palettesize=256,  # default = 256
-        )
-
-        pygifsicle.optimize(gif_file_path)
+        _write_delta_gif(frames, gif_file_path, self.kwargs["delay"])
 
 
 if __name__ == "__main__":
